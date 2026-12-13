@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      html, body, #map {
+        height: 100%;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        background: #080d0b;
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      #map-error {
+        display: none;
+        padding: 24px;
+        color: #f3f4f6;
+        background: #151f1a;
+        border: 1px solid #263b32;
+        border-radius: 14px;
+        font-family: Inter, system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      /* Dark-emerald Google Maps InfoWindow override */
+      .gm-style .gm-style-iw-c {
+        background: #0F1714 !important;
+        border: 1px solid #263B32 !important;
+        border-radius: 14px !important;
+        padding: 0 !important;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 0 18px rgba(0, 230, 118, 0.14) !important;
+        max-width: 290px !important;
+      }
+      .gm-style .gm-style-iw-d {
+        overflow: hidden !important;
+        padding: 0 !important;
+      }
+      .gm-style .gm-style-iw-tc::after {
+        background: #0F1714 !important;
+        border: 1px solid #263B32 !important;
+      }
+      .gm-style button.gm-ui-hover-effect {
+        top: 6px !important;
+        right: 6px !important;
+        background: rgba(8, 13, 11, 0.78) !important;
+        border-radius: 50% !important;
+        width: 26px !important;
+        height: 26px !important;
+      }
+      .gm-style button.gm-ui-hover-effect > span {
+        background-color: #E5E7EB !important;
+      }
+      .hn-iw {
+        width: 280px;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: #E5E7EB;
+        background: #0F1714;
+      }
+      .hn-iw-img-wrap {
+        position: relative;
+        width: 100%;
+        height: 104px;
+        overflow: hidden;
+        background: linear-gradient(135deg, #0B1914 0%, #132A21 55%, #0B1410 100%);
+      }
+      .hn-iw-img-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .hn-iw-img-grad {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(8,13,11,0.08) 0%, rgba(15,23,20,0.88) 100%);
+        pointer-events: none;
+      }
+      .hn-iw-badge {
+        position: absolute;
+        left: 10px;
+        bottom: 8px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(8, 13, 11, 0.84);
+        border: 1px solid #00D6B2;
+        color: #00E676;
+      }
+      .hn-iw-body {
+        padding: 10px 12px 12px 12px;
+      }
+      .hn-iw-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #FFFFFF;
+        line-height: 1.3;
+        margin: 0 0 4px 0;
+      }
+      .hn-iw-rating {
+        font-size: 11.5px;
+        color: #00E676;
+        font-weight: 600;
+        margin-bottom: 5px;
+      }
+      .hn-iw-meta {
+        font-size: 11.5px;
+        color: #9CA3AF;
+        line-height: 1.45;
+        margin: 2px 0;
+        word-break: break-word;
+      }
+      .hn-iw-meta a {
+        color: #00D6B2;
+        text-decoration: none;
+      }
+      .hn-iw-meta a:hover {
+        text-decoration: underline;
+      }
+      .hn-iw-btn {
+        margin-top: 8px;
+        width: 100%;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid #00D6B2;
+        background: rgba(0, 214, 178, 0.14);
+        color: #A7F3D0;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .hn-iw-btn:hover {
+        background: rgba(0, 230, 118, 0.24);
+        color: #FFFFFF;
+      }
+      @media (max-width: 480px) {
+        .hn-iw { width: 235px; }
+        .hn-iw-img-wrap { height: 86px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div id="map-error">
+      <strong style="color:#00E676;">Google Maps failed to load.</strong><br/>
+      Verify that <code>GOOGLE_MAPS_API_KEY</code> in <code>.env</code> is valid,
+      <strong>Maps JavaScript API</strong> is enabled in Google Cloud Console, and billing is active.
+    </div>
+
+    <script>
+      function sendToStreamlit(type, data) {
+        window.parent.postMessage(
+          Object.assign({ isStreamlitMessage: true, type: type }, data),
+          "*"
+        );
+      }
+
+      let mapInstance = null;
+      let markerObjs = [];
+      let scriptLoaded = false;
+      let lastSelectedId = null;
+      let lastMarkerCount = 0;
+
+      const DARK_EMERALD_STYLE = [
+        { elementType: "geometry", stylers: [{ color: "#0b1410" }] },
+        { elementType: "labels.text.fill", stylers: [{ color: "#9ca3af" }] },
+        { elementType: "labels.text.stroke", stylers: [{ color: "#080d0b" }] },
+        { featureType: "administrative", elementType: "geometry.stroke", stylers: [{ color: "#263b32" }] },
+        { featureType: "poi.medical", elementType: "geometry", stylers: [{ color: "#15261e" }] },
+        { featureType: "road", elementType: "geometry", stylers: [{ color: "#151f1a" }] },
+        { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#1e2e27" }] },
+        { featureType: "water", elementType: "geometry", stylers: [{ color: "#050908" }] },
+      ];
+
+      const FALLBACK_HOSPITAL_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#0B1914"/>
+              <stop offset="100%" stop-color="#142C22"/>
+            </linearGradient>
+          </defs>
+          <rect width="320" height="120" fill="url(#bg)"/>
+          <path d="M0 78 H75 L92 48 L112 96 L132 34 L152 78 H320" fill="none" stroke="#00E676" stroke-width="2.5" stroke-opacity="0.35"/>
+          <circle cx="160" cy="54" r="22" fill="#0F241B" stroke="#00D6B2" stroke-width="1.5"/>
+          <path d="M156 42 H164 V50 H172 V58 H164 V66 H156 V58 H148 V50 H156 Z" fill="#00E676"/>
+        </svg>`
+      );
+
+      function _esc(v) {
+        return String(v || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      window._selectHospital = function (hid) {
+        sendToStreamlit("streamlit:setComponentValue", { value: hid });
+      };
+
+      function buildPopupHtml(m) {
+        const imgSrc = m.image_url && /^https?:\/\//i.test(m.image_url) ? _esc(m.image_url) : FALLBACK_HOSPITAL_SVG;
+        const ratingHtml = (m.rating !== null && m.rating !== undefined)
+          ? `<div class="hn-iw-rating">★ ${Number(m.rating).toFixed(1)}${m.review_count ? ` (${Number(m.review_count).toLocaleString()} reviews)` : ""}</div>`
+          : "";
+        const locParts = [m.locality, m.city].filter(Boolean).map(_esc);
+        const locLine = locParts.length ? `<div class="hn-iw-meta">🏙️ ${locParts.join(", ")}</div>` : "";
+        const addrLine = m.address ? `<div class="hn-iw-meta">📍 ${_esc(m.address)}</div>` : "";
+        const phoneClean = m.phone ? String(m.phone).replace(/[^\d+]/g, "") : "";
+        const phoneLine = m.phone
+          ? `<div class="hn-iw-meta">📞 <a href="tel:${_esc(phoneClean)}">${_esc(m.phone)}</a></div>`
+          : "";
+        const webLine = m.website && /^https?:\/\//i.test(m.website)
+          ? `<div class="hn-iw-meta">🌐 <a href="${_esc(m.website)}" target="_blank" rel="noopener">Visit Website</a></div>`
+          : "";
+
+        return `
+          <div class="hn-iw">
+            <div class="hn-iw-img-wrap">
+              <img src="${imgSrc}" alt="${_esc(m.name)}" loading="lazy" onerror="this.onerror=null;this.src='${FALLBACK_HOSPITAL_SVG}';" />
+              <div class="hn-iw-img-grad"></div>
+              <span class="hn-iw-badge">${_esc(m.type)}</span>
+            </div>
+            <div class="hn-iw-body">
+              <div class="hn-iw-title">${_esc(m.name)}</div>
+              ${ratingHtml}
+              ${locLine}
+              ${addrLine}
+              ${phoneLine}
+              ${webLine}
+              <button class="hn-iw-btn" onclick="window._selectHospital(${Number(m.id)})">View Details</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function clearMarkers() {
+        markerObjs.forEach((m) => m.setMap(null));
+        markerObjs = [];
+      }
+
+      function renderMarkers(payload) {
+        if (!window.google || !window.google.maps) return;
+        const container = document.getElementById("map");
+        if (!mapInstance) {
+          mapInstance = new google.maps.Map(container, {
+            zoom: 10,
+            center: { lat: payload.center_lat || 8.45, lng: payload.center_lng || 77.3 },
+            styles: DARK_EMERALD_STYLE,
+            mapTypeControl: false,
+            streetViewControl: false,
+            fullscreenControl: true,
+            gestureHandling: "greedy",
+          });
+
+          if (window.ResizeObserver) {
+            new ResizeObserver(() => {
+              google.maps.event.trigger(mapInstance, "resize");
+            }).observe(container);
+          }
+        }
+
+        clearMarkers();
+        const info = new google.maps.InfoWindow();
+        const bounds = new google.maps.LatLngBounds();
+        let selectedMarker = null;
+        let selectedMeta = null;
+
+        (payload.markers || []).forEach((m) => {
+          const isGov = m.type === "Government";
+          const isSelected = m.id === payload.selected_id;
+          const marker = new google.maps.Marker({
+            position: { lat: m.lat, lng: m.lng },
+            map: mapInstance,
+            title: m.name,
+            zIndex: isSelected ? 999 : 1,
+            icon: {
+              path: isGov
+                ? google.maps.SymbolPath.CIRCLE
+                : "M 0,-9 9,0 0,9 -9,0 z",
+              scale: isGov ? (isSelected ? 11 : 8) : (isSelected ? 1.25 : 0.95),
+              fillColor: isGov ? "#00E676" : "#00D6B2",
+              fillOpacity: 0.95,
+              strokeColor: isSelected ? "#FFFFFF" : "#080D0B",
+              strokeWeight: isSelected ? 2.5 : 1.5,
+            },
+          });
+
+          if (isSelected) {
+            selectedMarker = marker;
+            selectedMeta = m;
+          }
+
+          marker.addListener("click", () => {
+            info.setContent(buildPopupHtml(m));
+            info.open(mapInstance, marker);
+            sendToStreamlit("streamlit:setComponentValue", { value: m.id });
+          });
+
+          markerObjs.push(marker);
+          bounds.extend({ lat: m.lat, lng: m.lng });
+        });
+
+        const curCount = (payload.markers || []).length;
+        const selectionChanged = payload.selected_id && payload.selected_id !== lastSelectedId;
+        if (selectedMarker && (selectionChanged || curCount === 1)) {
+          mapInstance.panTo(selectedMarker.getPosition());
+          mapInstance.setZoom(14);
+          if (selectedMeta) {
+            info.setContent(buildPopupHtml(selectedMeta));
+            info.open(mapInstance, selectedMarker);
+          }
+        } else if (curCount > 1 && curCount !== lastMarkerCount) {
+          mapInstance.fitBounds(bounds);
+        }
+        lastSelectedId = payload.selected_id || null;
+        lastMarkerCount = curCount;
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event.data && event.data.type === "streamlit:render") {
+          const args = event.data.args;
+          sendToStreamlit("streamlit:setFrameHeight", { height: args.height || 460 });
+
+          if (!scriptLoaded && args.api_key) {
+            scriptLoaded = true;
+            window.gm_authFailure = () => {
+              document.getElementById("map").style.display = "none";
+              document.getElementById("map-error").style.display = "block";
+            };
+            window._initHospitalMap = () => renderMarkers(args);
+            const s = document.createElement("script");
+            s.src = `https://maps.googleapis.com/maps/api/js?key=${args.api_key}&callback=_initHospitalMap`;
+            s.async = true;
+            s.defer = true;
+            s.onerror = () => {
+              document.getElementById("map").style.display = "none";
+              document.getElementById("map-error").style.display = "block";
+            };
+            document.head.appendChild(s);
+          } else if (window.google && window.google.maps) {
+            renderMarkers(args);
+          }
+        }
+      });
+
+      sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+    </script>
+  </body>
+</html>
